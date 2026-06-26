@@ -7,6 +7,7 @@ const GW = 960, GH = 560, GROUND_Y = 390;
 const PLAYER_BASE_X = 75, ENEMY_BASE_X = 885;
 const BASE_HP = 100;
 const ATK_COOLDOWN = 1000;
+const AUTO_START_KEY = 'TypingWars_autoStartMode';
 
 // 兵士タイプ定義（剣士・弓兵・盾兵）
 const SOLDIER = [
@@ -89,7 +90,7 @@ function mkZoneBtn(scene, x, y, w, h, onOver, onOut, onDown) {
   const zone = scene.add.zone(x, y, w, h).setInteractive({ useHandCursor: true });
   if (onOver) zone.on('pointerover',  onOver);
   if (onOut)  zone.on('pointerout',   onOut);
-  if (onDown) zone.on('pointerdown',  onDown);
+  if (onDown) zone.on('pointerup',    () => window.setTimeout(onDown, 0));
   return zone;
 }
 
@@ -154,7 +155,7 @@ class ModeScene extends Phaser.Scene {
     }).setOrigin(0.5);
 
     // 操作説明
-    this.add.text(GW/2, 490, 'Tab: ヒント表示（苦手登録）  |  Backspace: 削除  |  Enter: 送信', {
+    this.add.text(GW/2, 490, 'Backspace: 削除  |  Enter: 送信  |  Esc: ギブアップ', {
       fontSize:'12px', fill:'#555', fontFamily:'Arial',
     }).setOrigin(0.5);
 
@@ -203,7 +204,7 @@ class HowToPlayScene extends Phaser.Scene {
       ['🎯 目的', '相手の砦HP(100)を0にすれば勝利！英単語を正確に入力して味方を召喚しよう。'],
       ['⌨ 操作',
         '英字キー … 入力 / Enter … 送信 / Backspace … 削除\n' +
-        'Tab … ヒント表示（苦手語に登録）/ Shift … 兵士切替'],
+        'Shift … 兵士切替 / Esc … ギブアップ'],
       ['⚔ 兵士の種類',
         '剣士 ⚔   HP:35  ATK:12  速:65  ── バランス型\n' +
         '弓兵 🏹   HP:20  ATK: 8  速:85  射程:110  ── 速攻型\n' +
@@ -343,7 +344,7 @@ class GameScene extends Phaser.Scene {
     }
 
     this.cursorBlink?.setVisible(this.mode !== 'japanese');
-    this.hintLabel?.setText('[Tab: ヒント]').setFill('#446');
+    this.hintLabel?.setText('').setFill('#446');
     this.feedbackText?.setText('');
     this.comboText?.setText(this.combo >= 3 ? `🔥 ${this.combo} COMBO` : '');
     this._renderWordPrompt();
@@ -584,9 +585,10 @@ class GameScene extends Phaser.Scene {
     });
 
     // ヒントラベル
-    this.hintLabel = this.add.text(GW/2 + 186, GH - 36, '[Tab: ヒント]', {
+    this.hintLabel = this.add.text(GW/2 + 186, GH - 36, '', {
       fontSize:'11px', fill:'#446', fontFamily:'Arial',
     }).setOrigin(0, 0.5);
+    this.hintLabel.setVisible(false);
 
     // ギブアップラベル
     this.add.text(GW/2 - 186, GH - 36, '[G: ギブアップ]', {
@@ -594,6 +596,12 @@ class GameScene extends Phaser.Scene {
     }).setOrigin(1, 0.5);
 
     // フィードバック
+    this.add.rectangle(GW/2 - 186, GH - 36, 110, 18, 0x0d0d1a)
+      .setOrigin(1, 0.5);
+    this.add.text(GW/2 - 186, GH - 36, '[Esc: ギブアップ]', {
+      fontSize:'11px', fill:'#664444', fontFamily:'Arial',
+    }).setOrigin(1, 0.5);
+
     this.feedbackText = this.add.text(GW/2, GH - 80, '', {
       fontSize:'17px', fill:'#4CAF50', fontFamily:'Arial', stroke:'#000', strokeThickness:3,
     }).setOrigin(0.5);
@@ -662,14 +670,17 @@ class GameScene extends Phaser.Scene {
   _bindKeys() {
     this.input.keyboard.on('keydown', (e) => {
       if (this.gameOver) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this._endGame(false);
+        return;
+      }
       if (this.showingAnswer) {
         if (e.key !== 'Tab') { e.preventDefault(); this._nextWord(); }
         return;
       }
       if (e.key === 'Tab') {
-        e.preventDefault(); this._useHint();
-      } else if (e.key === 'g' || e.key === 'G') {
-        this._revealAnswer('wrong');
+        e.preventDefault();
       } else if (e.key === 'Shift') {
         this._cycleSoldierType();
       } else if (e.key === 'Backspace') {
@@ -678,11 +689,27 @@ class GameScene extends Phaser.Scene {
       } else if (e.key === 'Enter') {
         this._submitAnswer();
       } else if (e.key.length === 1 && /[a-zA-Z\-]/.test(e.key)) {
-        this.typedText += e.key.toLowerCase();
-        this._updateInputDisplay();
-        if (this.typedText.length >= this.currentWord.word.length) this._submitAnswer();
+        this._typeEnglishChar(e.key.toLowerCase());
       }
     });
+  }
+
+  _typeEnglishChar(ch) {
+    if (!this.currentWord) return;
+    const target = this.currentWord.word.toLowerCase();
+    const expected = target[this.typedText.length];
+    if (ch !== expected) {
+      this.wrongUsed = true;
+      this.answerRevealText?.setText(target).setFill('#777');
+      this.feedbackText?.setText('正しい文字を入力してください').setFill('#ffaa00');
+      this.inputBg?.setStrokeStyle(2, 0xF44336);
+      return;
+    }
+
+    this.typedText += ch;
+    this.feedbackText?.setText('');
+    this._updateInputDisplay();
+    if (this.typedText.length >= target.length) this._submitAnswer();
   }
 
   _cycleSoldierType() {
@@ -724,6 +751,11 @@ class GameScene extends Phaser.Scene {
     };
     this._jaKey = (e) => {
       if (e.key === 'Shift') { this._cycleSoldierType(); return; }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this._endGame(false);
+        return;
+      }
       if (this.showingAnswer) {
         if (e.key !== 'Tab' && e.key !== 'Shift') {
           e.preventDefault();
@@ -733,9 +765,7 @@ class GameScene extends Phaser.Scene {
         return;
       }
       if (e.key === 'Tab') {
-        e.preventDefault(); this._useHint();
-      } else if (e.key === 'g' || e.key === 'G') {
-        e.preventDefault(); this._revealAnswer('wrong');
+        e.preventDefault();
       } else if (e.key === 'Enter') {
         e.preventDefault(); this._submitAnswer();
       }
@@ -759,14 +789,6 @@ class GameScene extends Phaser.Scene {
     if (this._jaKey)   { el.removeEventListener('keydown', this._jaKey);   this._jaKey   = null; }
   }
 
-  // ── ヒント ───────────────────────────────────────────────
-  _useHint() {
-    if (!this.currentWord) return;
-    this.hintUsed = true;
-    this._revealAnswer('hint');
-    this.hintLabel?.setFill('#aa4444');
-  }
-
   _revealAnswer(reason) {
     if (!this.currentWord) return;
     const w = this.currentWord;
@@ -782,7 +804,7 @@ class GameScene extends Phaser.Scene {
     }
 
     this.answerRevealText.setText(display).setFill(isHint ? '#ffaa00' : '#ff6666');
-    this.feedbackText.setText(isHint ? '💡 ヒント表示（苦手登録）' : '✗  不正解（苦手登録）')
+    this.feedbackText.setText(isHint ? '答えを表示（苦手登録）' : '✗  不正解（苦手登録）')
       .setFill(isHint ? '#ffaa00' : '#F44336');
     this.hintLabel?.setText('[任意キーで次へ]').setFill('#aaa');
 
@@ -1066,13 +1088,80 @@ class GameScene extends Phaser.Scene {
   _endGame(won) {
     if (this.gameOver) return;
     this.gameOver = true;
-    this.enemyTimer.remove();
+    this.enemyTimer?.remove(false);
     this._cleanupJaInput();
     this.time.delayedCall(700, () => {
       this.scene.start('ResultScene', {
-        won, score:this.score, wave:this.wave,
-        mode:this.mode, progress:this.progress,
+        won,
+        score: this.score,
+        wave: this.wave,
+        mode: this.mode,
+        progress: this.progress,
       });
+    });
+  }
+
+  _showResultOverlay(won) {
+    const prog = this.progress;
+    const rank = this.score>=200?'S':this.score>=120?'A':this.score>=70?'B':'C';
+    const rCol = {S:'#FFD700', A:'#4CAF50', B:'#2196F3', C:'#aaa'}[rank];
+
+    const ov = this.add.graphics();
+    ov.fillStyle(0x000818, 0.88);
+    ov.fillRect(0, 0, GW, GH);
+
+    this.add.text(GW/2, 105, won ? '🏆  VICTORY !' : '💀  DEFEAT ...', {
+      fontSize:'52px', fill: won ? '#FFD700' : '#FF4444',
+      fontFamily:'Arial', stroke:'#000', strokeThickness:8,
+    }).setOrigin(0.5);
+
+    this.add.text(GW/2, 205, `RANK  ${rank}`, {
+      fontSize:'34px', fill: rCol,
+      fontFamily:'Arial', stroke:'#000', strokeThickness:6,
+    }).setOrigin(0.5);
+
+    this.add.text(GW/2, 288, [
+      `スコア: ${this.score}　  到達Wave: ${this.wave}`,
+      `現在のレベル: ${prog.currentLabel}  (正解率: ${prog.correctRate}%)`,
+      `苦手単語: ${Object.keys(prog.weakWords).length}語  総回答: ${prog.totalAnswered}語`,
+    ].join('\n'), {
+      fontSize:'16px', fill:'#fff', fontFamily:'Arial',
+      align:'center', lineSpacing:10,
+    }).setOrigin(0.5);
+
+    const weakList = Object.entries(prog.weakWords).sort((a,b)=>b[1]-a[1]).slice(0,5);
+    if (weakList.length) {
+      this.add.text(GW/2, 358, '苦手単語 Top5: ' + weakList.map(([w,c])=>`${w}(${c})`).join('  '), {
+        fontSize:'12px', fill:'#ff9966', fontFamily:'Arial',
+      }).setOrigin(0.5);
+    }
+
+    const BW = 240, BH = 54, BY = 425;
+    const bg1 = this.add.rectangle(GW/2 - 145, BY, BW, BH, 0x2E7D32)
+      .setStrokeStyle(2, 0xffffff, 0.4);
+    this.add.text(GW/2 - 145, BY, '🔄  もう一度  [R]', {
+      fontSize:'17px', fill:'#fff', fontFamily:'Arial',
+    }).setOrigin(0.5);
+    mkZoneBtn(this, GW/2 - 145, BY, BW, BH,
+      () => bg1.setAlpha(0.7),
+      () => bg1.setAlpha(1),
+      () => this.scene.restart({ mode: this.mode, progress: this.progress })
+    );
+
+    const bg2 = this.add.rectangle(GW/2 + 145, BY, BW, BH, 0x1565C0)
+      .setStrokeStyle(2, 0xffffff, 0.4);
+    this.add.text(GW/2 + 145, BY, '🏠  メニューへ  [E]', {
+      fontSize:'17px', fill:'#fff', fontFamily:'Arial',
+    }).setOrigin(0.5);
+    mkZoneBtn(this, GW/2 + 145, BY, BW, BH,
+      () => bg2.setAlpha(0.7),
+      () => bg2.setAlpha(1),
+      () => this.scene.start('ModeScene')
+    );
+
+    this.input.keyboard.on('keydown', (e) => {
+      if (e.key === 'r' || e.key === 'R') this.scene.restart({ mode: this.mode, progress: this.progress });
+      if (e.key === 'e' || e.key === 'E') this.scene.start('ModeScene');
     });
   }
 }
@@ -1091,7 +1180,46 @@ class ResultScene extends Phaser.Scene {
     this.progress = data.progress || new UserProgress();
   }
 
+  _createHtmlButton(x, y, w, h, label, onClick, onOver, onOut) {
+    const rect = this.game.canvas.getBoundingClientRect();
+    const sx = rect.width / GW;
+    const sy = rect.height / GH;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('aria-label', label);
+    Object.assign(btn.style, {
+      position: 'fixed',
+      left: `${rect.left + (x - w / 2) * sx}px`,
+      top: `${rect.top + (y - h / 2) * sy}px`,
+      width: `${w * sx}px`,
+      height: `${h * sy}px`,
+      padding: '0',
+      margin: '0',
+      border: '0',
+      background: 'transparent',
+      cursor: 'pointer',
+      zIndex: '150',
+    });
+    btn.addEventListener('mouseenter', onOver);
+    btn.addEventListener('mouseleave', onOut);
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onClick();
+    });
+    document.body.appendChild(btn);
+    this._htmlButtons.push(btn);
+  }
+
+  _cleanupHtmlButtons() {
+    for (const btn of this._htmlButtons || []) btn.remove();
+    this._htmlButtons = [];
+  }
+
   create() {
+    this._htmlButtons = [];
+    this.events.once('shutdown', this._cleanupHtmlButtons, this);
+
     const g = this.add.graphics();
     g.fillGradientStyle(0x0d0d2e, 0x0d0d2e, 0x1a1a4e, 0x1a1a4e, 1);
     g.fillRect(0, 0, GW, GH);
@@ -1129,74 +1257,51 @@ class ResultScene extends Phaser.Scene {
       }).setOrigin(0.5);
     }
 
-    // ── ボタン（HTML div で確実にクリック検出）──────────────
-    const canvas  = this.game.canvas;
-    const savedMode = this.mode;
-    const savedProg = this.progress;
-
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      btn1.remove(); btn2.remove();
-      window.removeEventListener('keydown', onKey);
-    };
-
-    // シーン遷移はDOMイベントの外（setTimeout）で実行
-    const goRetry = () => {
-      cleanup();
-      window.setTimeout(() => this.scene.start('GameScene', { mode:savedMode, progress:savedProg }), 0);
-    };
-    const goMenu = () => {
-      cleanup();
-      window.setTimeout(() => this.scene.start('ModeScene'), 0);
-    };
-
-    const mkHtmlBtn = (label, bg, gameX, gameY, gameW, gameH, action) => {
-      const r  = canvas.getBoundingClientRect();
-      const sx = r.width / GW, sy = r.height / GH;
-      const el = document.createElement('div');
-      el.textContent = label;
-      Object.assign(el.style, {
-        position:   'fixed',
-        left:       (r.left + (gameX - gameW/2) * sx) + 'px',
-        top:        (r.top  + (gameY - gameH/2) * sy) + 'px',
-        width:      (gameW * sx) + 'px',
-        height:     (gameH * sy) + 'px',
-        lineHeight: (gameH * sy) + 'px',
-        background: bg,
-        color:      '#fff',
-        border:     '2px solid rgba(255,255,255,0.4)',
-        borderRadius: '6px',
-        fontSize:   Math.round(17 * Math.min(sx, sy)) + 'px',
-        fontFamily: 'Arial, sans-serif',
-        textAlign:  'center',
-        cursor:     'pointer',
-        userSelect: 'none',
-        zIndex:     '200',
-        transition: 'filter 0.1s',
-        boxSizing:  'border-box',
-      });
-      el.addEventListener('mouseenter', () => { el.style.filter = 'brightness(1.35)'; });
-      el.addEventListener('mouseleave', () => { el.style.filter = ''; });
-      el.addEventListener('click', action);
-      document.body.appendChild(el);
-      return el;
-    };
-
+    // ── ボタン ──────────────────────────────────────────────
     const BW = 240, BH = 54, BY = 425;
-    const btn1 = mkHtmlBtn('🔄  もう一度  [R]', '#2E7D32', GW/2 - 145, BY, BW, BH, goRetry);
-    const btn2 = mkHtmlBtn('🏠  メニューへ  [E]', '#1565C0', GW/2 + 145, BY, BW, BH, goMenu);
 
-    // キーボードショートカット
-    const onKey = e => {
-      if (e.key==='r'||e.key==='R') goRetry();
-      if (e.key==='e'||e.key==='E') goMenu();
-    };
-    window.addEventListener('keydown', onKey);
+    const bg1 = this.add.rectangle(GW/2 - 145, BY, BW, BH, 0x2E7D32)
+      .setStrokeStyle(2, 0xffffff, 0.4);
+    this.add.text(GW/2 - 145, BY, '🔄  もう一度  [R]', {
+      fontSize:'17px', fill:'#fff', fontFamily:'Arial',
+    }).setOrigin(0.5);
+    this._createHtmlButton(GW/2 - 145, BY, BW, BH, 'もう一度',
+      () => {
+        this._cleanupHtmlButtons();
+        sessionStorage.setItem(AUTO_START_KEY, this.mode || 'word');
+        window.location.reload();
+      },
+      () => bg1.setAlpha(0.7),
+      () => bg1.setAlpha(1)
+    );
 
-    // シーン終了時にクリーンアップ（cleanup は冪等なので二重呼び出し安全）
-    this.events.once('shutdown', cleanup);
+    const bg2 = this.add.rectangle(GW/2 + 145, BY, BW, BH, 0x1565C0)
+      .setStrokeStyle(2, 0xffffff, 0.4);
+    this.add.text(GW/2 + 145, BY, '🏠  メニューへ  [E]', {
+      fontSize:'17px', fill:'#fff', fontFamily:'Arial',
+    }).setOrigin(0.5);
+    this._createHtmlButton(GW/2 + 145, BY, BW, BH, 'メニューへ',
+      () => {
+        this._cleanupHtmlButtons();
+        sessionStorage.removeItem(AUTO_START_KEY);
+        window.location.reload();
+      },
+      () => bg2.setAlpha(0.7),
+      () => bg2.setAlpha(1)
+    );
+
+    this.input.keyboard.on('keydown', (e) => {
+      if (e.key === 'r' || e.key === 'R') {
+        this._cleanupHtmlButtons();
+        sessionStorage.setItem(AUTO_START_KEY, this.mode || 'word');
+        window.location.reload();
+      }
+      if (e.key === 'e' || e.key === 'E') {
+        this._cleanupHtmlButtons();
+        sessionStorage.removeItem(AUTO_START_KEY);
+        window.location.reload();
+      }
+    });
   }
 }
 
@@ -1204,7 +1309,7 @@ class ResultScene extends Phaser.Scene {
 //  Phaser 起動
 // ============================================================
 window.addEventListener('load', () => {
-  new Phaser.Game({
+  const game = new Phaser.Game({
     type: Phaser.AUTO,
     width: GW, height: GH,
     backgroundColor: '#0d0d1a',
@@ -1215,4 +1320,17 @@ window.addEventListener('load', () => {
       autoCenter: Phaser.Scale.CENTER_BOTH,
     },
   });
+  window.TypingWarsGame = game;
+
+  const autoMode = sessionStorage.getItem(AUTO_START_KEY);
+  if (autoMode) {
+    sessionStorage.removeItem(AUTO_START_KEY);
+    window.setTimeout(() => {
+      game.scene.stop('ModeScene');
+      game.scene.start('GameScene', {
+        mode: autoMode,
+        progress: new UserProgress(),
+      });
+    }, 0);
+  }
 });
